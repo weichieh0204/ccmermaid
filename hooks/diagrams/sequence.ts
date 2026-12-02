@@ -1,17 +1,25 @@
 // Mermaid sequenceDiagram -> colored text art. Pure functions, no I/O.
 
 import type { Art } from '../common'
-import { PALETTE, DIM, ARROW, TITLE, strWidth, srcLines, clean, cut, TextCanvas } from '../common'
+import { PALETTE, DIM, ARROW, TITLE, strWidth, srcLines, clean, cut, toColor, TextCanvas } from '../common'
 
 type SeqEv =
   | { kind: 'msg'; a: number; b: number; text: string; dotted: boolean; head: string }
   | { kind: 'note'; a: number; b: number; text: string }
-  | { kind: 'block'; text: string }
+  | { kind: 'block'; text: string; color?: string }
 
 export function renderSequence(src: string, maxWidth: number): Art | null {
   const lines = srcLines(src)
   const ids: string[] = []
   const names: string[] = []
+  // a participant declared inside "box <color> ... end" takes that color
+  const colors: (string | undefined)[] = []
+  let inBox = false
+  let boxColor: string | undefined
+  // the colors of the open blocks, so a "rect <color>" and its "end" share it
+  const open: (string | undefined)[] = []
+  const near = () => [...open].reverse().find(Boolean)
+  const lead = (rest: string) => /^(rgba?\([^)]*\)|\S+)/.exec(rest.trim())?.[1]
   const idx = (id: string, label?: string) => {
     let i = ids.indexOf(id)
     if (i < 0) {
@@ -30,7 +38,17 @@ export function renderSequence(src: string, maxWidth: number): Art | null {
     const st = raw.trim()
     let m: RegExpExecArray | null
     if ((m = /^(participant|actor)\s+(\S+?)(?:\s+as\s+(.+))?$/.exec(st))) {
-      idx(m[2], m[3] ? clean(m[3]) : undefined)
+      const i = idx(m[2], m[3] ? clean(m[3]) : undefined)
+      if (inBox && boxColor) colors[i] = boxColor
+      continue
+    }
+    if ((m = /^box\b\s*(.*)$/.exec(st))) {
+      inBox = true
+      boxColor = toColor(lead(m[1]))
+      continue
+    }
+    if (inBox && st === 'end') {
+      inBox = false
       continue
     }
     if ((m = /^title\s*:?\s*(.+)$/.exec(st))) {
@@ -41,13 +59,16 @@ export function renderSequence(src: string, maxWidth: number): Art | null {
       autonumber = true
       continue
     }
-    if (/^(activate|deactivate|box|create|destroy|link|links|properties|details)\b/.test(st)) continue
+    if (/^(activate|deactivate|create|destroy|link|links|properties|details)\b/.test(st)) continue
     if ((m = /^(loop|alt|else|opt|par|and|critical|option|break|rect)\b\s*(.*)$/.exec(st))) {
-      evs.push({ kind: 'block', text: `${m[1]} ${m[1] === 'rect' ? '' : clean(m[2])}`.trim() })
+      const rect = m[1] === 'rect'
+      const color = rect ? toColor(lead(m[2])) : undefined
+      if (!/^(else|and|option)$/.test(m[1])) open.push(color)
+      evs.push({ kind: 'block', text: `${m[1]} ${rect ? '' : clean(m[2])}`.trim(), color: color ?? near() })
       continue
     }
     if (st === 'end') {
-      evs.push({ kind: 'block', text: 'end' })
+      evs.push({ kind: 'block', text: 'end', color: open.pop() ?? near() })
       continue
     }
     if ((m = /^note\s+(left of|right of|over)\s+([^:]+?)\s*:\s*(.*)$/i.exec(st))) {
@@ -87,7 +108,7 @@ export function renderSequence(src: string, maxWidth: number): Art | null {
       const label = cut(nm, gap - 3)
       const w = strWidth(label) + 2
       const x0 = xs[i] - Math.floor(w / 2) - 1
-      const c = PALETTE[i % PALETTE.length]
+      const c = colors[i] ?? PALETTE[i % PALETTE.length]
       cv.put(x0, yy, '┌' + '─'.repeat(w) + '┐', c)
       cv.put(x0, yy + 1, '│ ' + label + ' │', c)
       const bottom = '└' + '─'.repeat(w) + '┘'
@@ -104,7 +125,7 @@ export function renderSequence(src: string, maxWidth: number): Art | null {
       lifelines(y)
       if (e.text === 'end') depth = Math.max(0, depth - 1)
       const label = `┈┈ ${e.text} ┈┈`
-      cv.put(Math.max(0, xs[0] - 1 + depth * 2), y++, label, DIM)
+      cv.put(Math.max(0, xs[0] - 1 + depth * 2), y++, label, e.color ?? DIM)
       if (/^(loop|alt|opt|par|critical|break|rect)\b/.test(e.text)) depth++
       continue
     }
@@ -115,7 +136,7 @@ export function renderSequence(src: string, maxWidth: number): Art | null {
       cv.put(Math.max(0, mid - Math.floor(strWidth(text) / 2)), y++, text, TITLE)
       continue
     }
-    const c = PALETTE[e.a % PALETTE.length]
+    const c = colors[e.a] ?? PALETTE[e.a % PALETTE.length]
     if (e.a === e.b) {
       const x = xs[e.a]
       lifelines(y)

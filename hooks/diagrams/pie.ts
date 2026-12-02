@@ -1,7 +1,7 @@
 // Mermaid pie -> one stacked bar with a legend. Pure functions, no I/O.
 
 import type { Art, Seg } from '../common'
-import { PALETTE, DIM, TITLE, strWidth, srcLines, clean, unquote, pad, cut, toArt } from '../common'
+import { PALETTE, DIM, TITLE, strWidth, srcLines, clean, unquote, pad, cut, themeVars, toArt } from '../common'
 
 export function renderPie(src: string, maxWidth: number): Art | null {
   const lines = srcLines(src)
@@ -15,7 +15,9 @@ export function renderPie(src: string, maxWidth: number): Art | null {
   }
   if (!items.length) return null
   const total = items.reduce((s, i) => s + Math.max(0, i.value), 0) || 1
-  const color = (k: number) => PALETTE[k % PALETTE.length]
+  // themeVariables pie1..pie12 color the slices in order, as in mermaid
+  const tv = themeVars(src)
+  const color = (k: number) => tv.get(`pie${k + 1}`) ?? PALETTE[k % PALETTE.length]
   const labelW = Math.min(24, Math.max(...items.map(i => strWidth(i.label))))
   const barW = Math.max(20, Math.min(60, maxWidth - 2))
 

@@ -245,6 +245,21 @@ timeline
 | `mindmap` | the indentation tree, node shapes reduced to their text |
 | `timeline` | periods, sections, several events per period |
 
+### Your colors
+
+When the source sets a color, ccmermaid uses it instead of its own rotating colors. A box takes one color: the first of `fill`, `stroke` and `color` that is not gray, so pale fills and dark strokes still read on a dark terminal. Colors can be `#rgb`, `#rrggbb`, `rgb()` / `rgba()` or common CSS names. Theme variables come from a `%%{init: ...}%%` line or a `---` config block.
+
+| Type | Color settings read |
+| --- | --- |
+| `flowchart` / `graph` | `classDef`, `class`, `A:::name`, `style` (nodes and `subgraph` frames), `linkStyle` (lines) |
+| `stateDiagram-v2` | `classDef`, `class`, `Name:::name`, `style` |
+| `sequenceDiagram` | `box <color> ... end` colors its participants and their messages, `rect <color>` colors its block |
+| `gantt` | `taskBkgColor`, `activeTaskBkgColor`, `doneTaskBkgColor`, `critBkgColor` |
+| `gitGraph` | `git0` to `git7`, one per branch in the order they were made |
+| `pie` | `pie1` to `pie12`, one per slice |
+| `mindmap` | `cScale0` for the root, `cScale1` onward for the branches |
+| `timeline` | `cScale0` to `cScale11`, one per section |
+
 ## Develop
 
 For changing the mod itself. Run these in the repository folder:

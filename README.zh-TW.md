@@ -245,6 +245,21 @@ timeline
 | `mindmap` | 依縮排畫成樹狀，節點形狀只留文字 |
 | `timeline` | 時期、section、一個時期可以有多個事件 |
 
+### 自己設定的顏色
+
+原始碼有設定顏色時，ccmermaid 會用你設定的，不再輪流配色。一個方框只有一個顏色：依 `fill`、`stroke`、`color` 的順序，取第一個不是灰色的，所以淺色的底和深色的框線在深色終端機上也看得清楚。顏色可以寫 `#rgb`、`#rrggbb`、`rgb()` / `rgba()` 或常見的 CSS 顏色名稱。主題變數從 `%%{init: ...}%%` 那一行或 `---` 設定區塊讀取。
+
+| 類型 | 會讀的顏色設定 |
+| --- | --- |
+| `flowchart` / `graph` | `classDef`、`class`、`A:::name`、`style`（節點和 `subgraph` 外框）、`linkStyle`（線） |
+| `stateDiagram-v2` | `classDef`、`class`、`Name:::name`、`style` |
+| `sequenceDiagram` | `box <顏色> ... end` 會套到裡面的 participant 和它送出的訊息，`rect <顏色>` 會套到那個區塊 |
+| `gantt` | `taskBkgColor`、`activeTaskBkgColor`、`doneTaskBkgColor`、`critBkgColor` |
+| `gitGraph` | `git0` 到 `git7`，依 branch 建立的順序各一個 |
+| `pie` | `pie1` 到 `pie12`，每一塊各一個 |
+| `mindmap` | `cScale0` 給根節點，`cScale1` 起依序給各分支 |
+| `timeline` | `cScale0` 到 `cScale11`，每個 section 各一個 |
+
 ## 開發
 
 給想改這個 mod 本身的人。在 repo 資料夾裡執行：

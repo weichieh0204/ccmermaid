@@ -27,8 +27,13 @@ export function stateToFlowchart(src: string): string | null {
     }
     return t.replace(/[^\p{L}\p{N}_]/gu, '_')
   }
+  // classDef, class and style go to the flowchart as they are, "Name:::cls" becomes a class line
+  const looks: string[] = []
   for (const raw of lines.slice(1)) {
-    const st = raw.trim()
+    const st = raw.trim().replace(/([\p{L}\p{N}_]+):::([\w-]+)/gu, (_, n: string, c: string) => {
+      looks.push(`class ${id(n, 'from')} ${c}`)
+      return n
+    })
     if (inNote) {
       if (/^end\s+note\b/.test(st)) inNote = false
       continue
@@ -40,6 +45,12 @@ export function stateToFlowchart(src: string): string | null {
     }
     if (/^note\b/.test(st)) {
       if (!st.includes(':')) inNote = true
+      continue
+    }
+    if ((m = /^(classDef\s+\S+\s+.*|class\s+(.+?)\s+([\w-]+)|style\s+(\S+)\s+.*)$/.exec(st))) {
+      if (m[2]) looks.push(`class ${m[2].split(',').map(n => id(n, 'from')).join(',')} ${m[3]}`)
+      else if (m[4]) looks.push(st.replace(m[4], id(m[4], 'from')))
+      else looks.push(st)
       continue
     }
     if (/^(classDef|class|style|accTitle|accDescr|\{|\}|--)/.test(st) || st === '}') continue
@@ -70,7 +81,7 @@ export function stateToFlowchart(src: string): string | null {
   if (ends) decl.push('__end((◉))')
   for (const [k, v] of labels) decl.push(`${k}(${v.replace(/[()[\]{}]/g, ' ')})`)
   for (const [k, v] of shapes) decl.push(v === 'choice' ? `${k}{${labels.get(k) ?? '?'}}` : `${k}[${v}]`)
-  return [`flowchart ${dir}`, ...decl, ...out].join('\n')
+  return [`flowchart ${dir}`, ...decl, ...out, ...looks].join('\n')
 }
 
 /** Draws a stateDiagram through the flowchart layout; null when it does not parse. */

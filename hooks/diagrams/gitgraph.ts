@@ -1,7 +1,7 @@
 // Mermaid gitGraph -> colored lane drawing, oldest commit on top. Pure functions, no I/O.
 
 import type { Art, Seg } from '../common'
-import { PALETTE, strWidth } from '../common'
+import { PALETTE, strWidth, stripFrontmatter, themeVars } from '../common'
 
 
 type Row =
@@ -24,7 +24,7 @@ function glyphFor(type: string | undefined, fallback: string): string {
 }
 
 export function isGitGraph(src: string): boolean {
-  for (const raw of src.split(/\r?\n/)) {
+  for (const raw of stripFrontmatter(src).split(/\r?\n/)) {
     const line = raw.replace(/%%.*$/, '').trim()
     if (!line) continue
     return /^gitGraph\b/.test(line)
@@ -32,7 +32,7 @@ export function isGitGraph(src: string): boolean {
   return false
 }
 
-type Parsed = { rows: Row[]; names: string[] }
+type Parsed = { rows: Row[]; names: string[]; orig: number[] }
 
 function parse(src: string): Parsed | null {
   const main = /mainBranchName['"]?\s*:\s*['"]([^'"]+)['"]/.exec(src)?.[1] ?? 'main'
@@ -43,7 +43,7 @@ function parse(src: string): Parsed | null {
   let cur = 0
   let started = false
 
-  for (const raw of src.split(/\r?\n/)) {
+  for (const raw of stripFrontmatter(src).split(/\r?\n/)) {
     const st = raw.replace(/%%.*$/, '').trim()
     if (!st) continue
     if (!started) {
@@ -98,15 +98,17 @@ function parse(src: string): Parsed | null {
     if (r.kind === 'commit') kept.push({ ...r, lane: m(r.lane) })
     else if (used.has(r.to) && used.has(r.from)) kept.push({ ...r, from: m(r.from), to: m(r.to) })
   }
-  return { rows: kept, names: names.filter((_, l) => used.has(l)) }
+  return { rows: kept, names: names.filter((_, l) => used.has(l)), orig: [...map.keys()] }
 }
 
 export function renderGitGraph(src: string): Art | null {
   const p = parse(src)
   if (!p || !p.rows.some(r => r.kind === 'commit')) return null
-  const { rows, names } = p
+  const { rows, names, orig } = p
   const n = names.length
-  const color = (l: number) => PALETTE[l % PALETTE.length]
+  // themeVariables git0..git7 color the branches in the order they were made, as in mermaid
+  const tv = themeVars(src)
+  const color = (l: number) => tv.get(`git${orig[l] % 8}`) ?? PALETTE[l % PALETTE.length]
 
   // each lane lives from its fork row to the last row that touches it
   const first = new Array<number>(n).fill(-1)

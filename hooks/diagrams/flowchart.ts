@@ -1,7 +1,7 @@
 // Mermaid flowchart -> colored box-drawing text. Pure functions, no I/O.
 
 import type { Art, Seg } from '../common'
-import { PALETTE, cpWidth, strWidth } from '../common'
+import { PALETTE, cpWidth, cssProps, pickColor, strWidth, stripFrontmatter } from '../common'
 
 function wrapLabel(label: string, max: number): string[] {
   const out: string[] = []
@@ -42,11 +42,13 @@ function wrapLabel(label: string, max: number): string[] {
 type Shape = 'rect' | 'round' | 'diamond' | 'double'
 type LineStyle = 'solid' | 'dotted' | 'thick'
 type Dir = 'TD' | 'LR'
-type GNode = { id: string; label: string; shape: Shape; idx: number; cluster: Cluster | null }
-type GEdge = { from: string; to: string; label: string; style: LineStyle; head: boolean; tail: boolean }
+type GNode = { id: string; label: string; shape: Shape; idx: number; cluster: Cluster | null; color?: string }
+type GEdge = { from: string; to: string; label: string; style: LineStyle; head: boolean; tail: boolean; color?: string }
 /** A subgraph: a named frame around some nodes, maybe inside another one. */
-type Cluster = { id: string; title: string; parent: Cluster | null }
-type Graph = { dir: Dir; nodes: Map<string, GNode>; edges: GEdge[]; clusters: Cluster[]; open: Cluster[] }
+type Cluster = { id: string; title: string; parent: Cluster | null; color?: string }
+/** What the user set for colors: classDef, class, :::, style and linkStyle, resolved after parsing. */
+type Looks = { defs: Map<string, string>; classes: Map<string, string[]>; styles: Map<string, string>; links: Map<string, string> }
+type Graph = { dir: Dir; nodes: Map<string, GNode>; edges: GEdge[]; clusters: Cluster[]; open: Cluster[]; looks: Looks }
 
 const ID_RE = /^[\p{L}\p{N}_]+(?:-(?![-.>])[\p{L}\p{N}_]+)*/u
 
@@ -150,8 +152,11 @@ function parseNode(s: string, i: number, g: Graph): { id: string; end: number } 
     j = end
     break
   }
-  const cls = /^:::[\w-]+/.exec(s.slice(j))
-  if (cls) j += cls[0].length
+  const cls = /^:::([\w-]+)/.exec(s.slice(j))
+  if (cls) {
+    addClass(g.looks, id, cls[1])
+    j += cls[0].length
+  }
   return { id, end: j }
 }
 
@@ -210,7 +215,44 @@ function parseEdge(
   return { end, label, style: edgeStyle(sm[2]), head: !!sm[3], tail: !!sm[1] }
 }
 
-const SKIP = /^(classDef|class|style|linkStyle|click|direction|accTitle|accDescr)\b/
+const SKIP = /^(click|direction|accTitle|accDescr)\b/
+
+function addClass(looks: Looks, id: string, cls: string) {
+  const list = looks.classes.get(id) ?? []
+  list.push(cls)
+  looks.classes.set(id, list)
+}
+
+/** "classDef a,b css", "class A,B name", "style A css", "linkStyle 0,2 css": true when the line was one of them. */
+function parseLook(st: string, looks: Looks): boolean {
+  let m = /^classDef\s+([\w,-]+)\s+(.*)$/.exec(st)
+  if (m) {
+    for (const n of m[1].split(',')) if (n) looks.defs.set(n, `${looks.defs.get(n) ?? ''},${m[2]}`)
+    return true
+  }
+  m = /^class\s+(.+?)\s+([\w-]+)\s*$/.exec(st)
+  if (m) {
+    for (const id of m[1].split(',')) if (id.trim()) addClass(looks, id.trim(), m[2])
+    return true
+  }
+  m = /^style\s+(\S+)\s+(.*)$/.exec(st)
+  if (m) {
+    looks.styles.set(m[1], `${looks.styles.get(m[1]) ?? ''},${m[2]}`)
+    return true
+  }
+  m = /^linkStyle\s+([\d,\s]+?|default)\s+(.*)$/.exec(st)
+  if (m) {
+    for (const k of m[1].split(',')) if (k.trim()) looks.links.set(k.trim(), `${looks.links.get(k.trim()) ?? ''},${m[2]}`)
+    return true
+  }
+  return /^(classDef|class|style|linkStyle)\b/.test(st)
+}
+
+/** The color the user gave a node or subgraph: classDef default, then its classes in order, then style. */
+function lookColor(looks: Looks, id: string): string | undefined {
+  const parts = [looks.defs.get('default'), ...(looks.classes.get(id) ?? []).map(c => looks.defs.get(c)), looks.styles.get(id)]
+  return pickColor(cssProps(...parts))
+}
 
 /** "subgraph id[Title]", "subgraph id [Title]", "subgraph "Title"" or "subgraph Title words". */
 function parseSubgraph(rest: string, index: number): { id: string; title: string } {
@@ -228,7 +270,7 @@ function oneLine(label: string): string {
 }
 
 export function parseFlowchart(src: string): Graph | null {
-  const lines = src.split(/\r?\n/).map(l => l.replace(/%%.*$/, ''))
+  const lines = stripFrontmatter(src).split(/\r?\n/).map(l => l.replace(/%%.*$/, ''))
   let g: Graph | null = null
   for (const line of lines) {
     for (const raw of splitStatements(line)) {
@@ -238,7 +280,14 @@ export function parseFlowchart(src: string): Graph | null {
         const hm = /^(graph|flowchart)\b\s*(TB|TD|BT|RL|LR)?\s*$/i.exec(st)
         if (!hm) return null
         const d = (hm[2] ?? 'TD').toUpperCase()
-        g = { dir: d === 'LR' || d === 'RL' ? 'LR' : 'TD', nodes: new Map(), edges: [], clusters: [], open: [] }
+        g = {
+          dir: d === 'LR' || d === 'RL' ? 'LR' : 'TD',
+          nodes: new Map(),
+          edges: [],
+          clusters: [],
+          open: [],
+          looks: { defs: new Map(), classes: new Map(), styles: new Map(), links: new Map() },
+        }
         continue
       }
       const sub = /^subgraph\b(.*)$/.exec(st)
@@ -253,7 +302,7 @@ export function parseFlowchart(src: string): Graph | null {
         g.open.pop()
         continue
       }
-      if (SKIP.test(st)) continue
+      if (SKIP.test(st) || parseLook(st, g.looks)) continue
       let i = skipWs(st, 0)
       let left = parseGroup(st, i, g)
       if (!left) continue
@@ -275,6 +324,10 @@ export function parseFlowchart(src: string): Graph | null {
     }
   }
   if (!g) return null
+  const lk = g.looks
+  for (const n of g.nodes.values()) n.color = lookColor(lk, n.id)
+  for (const c of g.clusters) c.color = lookColor(lk, c.id)
+  g.edges.forEach((e, k) => (e.color = pickColor(cssProps(lk.links.get('default'), lk.links.get(String(k))), ['stroke', 'color'])))
   const byId = new Map(g.clusters.map(c => [c.id, c]))
   const firstOf = (c: Cluster) => [...g!.nodes.values()].find(n => n.cluster && inside(n.cluster, c) && !byId.has(n.id))
   for (const e of g.edges)
@@ -340,12 +393,13 @@ type Link = {
   edgeLabel: string
   arrowU: boolean
   arrowV: boolean
+  color?: string
   isFirst: boolean
   isLast: boolean
 }
 
 // an edge pointing at an earlier layer, drawn around the graph instead of through it
-type BackEdge = { from: LNode; to: LNode; style: LineStyle; label: string; head: boolean; tail: boolean }
+type BackEdge = { from: LNode; to: LNode; style: LineStyle; label: string; head: boolean; tail: boolean; color?: string }
 
 type Layout = { layers: LNode[][]; links: Link[]; backs: BackEdge[]; clusters: Cluster[] }
 
@@ -430,7 +484,7 @@ function buildLayers(g: Graph, maxLabel: number): Layout & { chains: LNode[][] }
       real: true,
       lines: wrapLabel(gn.label, maxLabel),
       shape: gn.shape,
-      color: PALETTE[i % PALETTE.length],
+      color: gn.color ?? PALETTE[i % PALETTE.length],
       layer: layer.get(id)!,
       order: 0,
       w: 0,
@@ -443,7 +497,7 @@ function buildLayers(g: Graph, maxLabel: number): Layout & { chains: LNode[][] }
   })
 
   // merge edges joining the same pair (either direction) into one drawn line
-  type Merged = { u: string; v: string; style: LineStyle; label: string; arrowU: boolean; arrowV: boolean }
+  type Merged = { u: string; v: string; style: LineStyle; label: string; arrowU: boolean; arrowV: boolean; color?: string }
   const merged = new Map<string, Merged>()
   for (const d of dag) {
     const e = edges[d.k]
@@ -455,8 +509,9 @@ function buildLayers(g: Graph, maxLabel: number): Layout & { chains: LNode[][] }
     if (m) {
       m.arrowU ||= aU
       m.arrowV ||= aV
+      m.color ??= e.color
       if (e.label && !m.label.split(' / ').includes(e.label)) m.label = m.label ? `${m.label} / ${e.label}` : e.label
-    } else merged.set(key, { u: d.u, v: d.v, style: e.style, label: e.label, arrowU: aU, arrowV: aV })
+    } else merged.set(key, { u: d.u, v: d.v, style: e.style, label: e.label, arrowU: aU, arrowV: aV, color: e.color })
   }
 
   const links: Link[] = []
@@ -473,7 +528,7 @@ function buildLayers(g: Graph, maxLabel: number): Layout & { chains: LNode[][] }
         real: false,
         lines: [],
         shape: 'rect',
-        color: LINE_COLOR,
+        color: d.color ?? LINE_COLOR,
         layer: L,
         order: 0,
         w: 1,
@@ -495,6 +550,7 @@ function buildLayers(g: Graph, maxLabel: number): Layout & { chains: LNode[][] }
         edgeLabel: d.label,
         arrowU: c === 0 && d.arrowU,
         arrowV: c + 2 === chain.length && d.arrowV,
+        color: d.color,
         isFirst: c === 0,
         isLast: c + 2 === chain.length,
       })
@@ -528,7 +584,7 @@ function buildLayers(g: Graph, maxLabel: number): Layout & { chains: LNode[][] }
 
   const backs = edges.flatMap((e, k) =>
     isBack(k)
-      ? [{ from: lnodes.get(e.from)!, to: lnodes.get(e.to)!, style: e.style, label: e.label, head: e.head, tail: e.tail }]
+      ? [{ from: lnodes.get(e.from)!, to: lnodes.get(e.to)!, style: e.style, label: e.label, head: e.head, tail: e.tail, color: e.color }]
       : [],
   )
   // shortest span first, so longer lanes wrap around shorter ones
@@ -725,17 +781,20 @@ const FRAME_COLOR = '#6c7086'
 const FRAME_TITLE = '#a6adc8'
 
 /** Draws a frame as lines (so a crossing edge makes a junction) and writes its title on the top side. */
-function drawFrame(cv: Canvas, left: number, top: number, right: number, bottom: number, title: string, marks: [number, number, string, string?][]) {
-  cv.hseg(top, left, right, 'solid', FRAME_COLOR)
-  cv.hseg(bottom, left, right, 'solid', FRAME_COLOR)
-  cv.vseg(left, top, bottom, 'solid', FRAME_COLOR)
-  cv.vseg(right, top, bottom, 'solid', FRAME_COLOR)
+function drawFrame(cv: Canvas, left: number, top: number, right: number, bottom: number, c: Cluster, marks: [number, number, string, string?][]) {
+  const title = c.title
+  cv.frame = c.color ?? FRAME_COLOR
+  cv.hseg(top, left, right, 'solid')
+  cv.hseg(bottom, left, right, 'solid')
+  cv.vseg(left, top, bottom, 'solid')
+  cv.vseg(right, top, bottom, 'solid')
+  cv.frame = undefined
   const room = right - left - 4
   if (room < 1 || !title) return
   let t = title
   while (strWidth(t) > room && t.length > 1) t = t.slice(0, -1)
   if (t !== title) t = t.slice(0, -1) + '…'
-  marks.unshift([left + 2, top, ` ${t} `, FRAME_TITLE])
+  marks.unshift([left + 2, top, ` ${t} `, c.color ?? FRAME_TITLE])
 }
 
 // greedy 1-D placement along the cross axis
@@ -793,7 +852,7 @@ const U = 1,
   L_ = 4,
   R = 8
 
-type Cell = { ch: string | null; color?: string; bits: number; style: LineStyle; lineColor?: string }
+type Cell = { ch: string | null; color?: string; bits: number; style: LineStyle; lineColor?: string; isFrame?: boolean }
 
 class Canvas {
   rows: Cell[][] = []
@@ -803,13 +862,19 @@ class Canvas {
     while (row.length <= x) row.push({ ch: null, bits: 0, style: 'solid' })
     return row[x]
   }
+  /** Set while a subgraph frame is drawn: its color, and the cells it draws are frame cells. */
+  frame: string | undefined
   line(x: number, y: number, bits: number, style: LineStyle, color = LINE_COLOR) {
     if (x < 0 || y < 0) return
     const c = this.cell(x, y)
-    // an edge crossing a frame takes the cell: the frame opens there instead of making a junction
-    if (c.lineColor === FRAME_COLOR && color !== FRAME_COLOR) {
+    if (this.frame) {
+      color = this.frame
+      c.isFrame = true
+    } else if (c.isFrame) {
+      // an edge crossing a frame takes the cell: the frame opens there instead of making a junction
       c.bits = 0
       c.style = 'solid'
+      c.isFrame = false
     }
     c.bits |= bits
     if (style !== 'solid') c.style = style
@@ -1081,11 +1146,11 @@ function renderTD(g: Graph, maxLabel: number): Art {
         ? fr.startIdx.get(f.c)!
         : bandTop[f.minL - 1] + bandH[f.minL - 1] + exitRows[f.minL - 1] + 1 + fr.startIdx.get(f.c)!
     const bottom = bandTop[f.maxL] + bandH[f.maxL] + 1 + fr.endIdx.get(f.c)!
-    drawFrame(cv, f.lo, top, f.hi, bottom, f.c.title, marks)
+    drawFrame(cv, f.lo, top, f.hi, bottom, f.c, marks)
   }
   // dummies: vertical through the band
   for (const ly of layers)
-    for (const n of ly) if (!n.real) cv.vseg(n.x, n.y - 1, n.y + bandH[n.layer], 'solid')
+    for (const n of ly) if (!n.real) cv.vseg(n.x, n.y - 1, n.y + bandH[n.layer], 'solid', n.color)
 
   for (const l of links) {
     const L = l.u.layer
@@ -1096,12 +1161,12 @@ function renderTD(g: Graph, maxLabel: number): Art {
     const tx = colOf(l)
     const sy = l.u.real ? l.u.y + l.u.h - 1 : gTop - 1
     const st = l.style
-    cv.vseg(sx, sy, gMid, st)
-    cv.hseg(gMid, sx, tx, st)
-    cv.vseg(tx, gMid, l.v.real ? arrowRow : arrowRow + 1, st)
+    cv.vseg(sx, sy, gMid, st, l.color)
+    cv.hseg(gMid, sx, tx, st, l.color)
+    cv.vseg(tx, gMid, l.v.real ? arrowRow : arrowRow + 1, st, l.color)
     if (l.u.real && !l.arrowU) marks.push([sx, l.u.y + l.u.h - 1, 'exitD'])
-    if (l.arrowV) marks.push([tx, arrowRow, '▼', ARROW_COLOR])
-    if (l.arrowU) marks.push([sx, gTop, '▲', ARROW_COLOR])
+    if (l.arrowV) marks.push([tx, arrowRow, '▼', l.color ?? ARROW_COLOR])
+    if (l.arrowU) marks.push([sx, gTop, '▲', l.color ?? ARROW_COLOR])
     // beside the line: a double-width character cannot be centred on a one-cell line
     if (l.label) marks.push([tx + 2, arrowRow - 1, l.label, LABEL_COLOR])
   }
@@ -1115,25 +1180,25 @@ function renderTD(g: Graph, maxLabel: number): Art {
       const py = n.y + Math.floor(n.h / 2)
       const edge = n.x + n.w - 1
       if (!layers[n.layer].some(o => o.real && o.x > n.x)) {
-        cv.hseg(py, edge, lane, b.style)
+        cv.hseg(py, edge, lane, b.style, b.color)
         return py
       }
       // a box on the right: step down to the free row under this band and run along it
       const c = edge + 2
       const row = bandTop[n.layer] + bandH[n.layer]
-      cv.hseg(py, edge, c, b.style)
-      cv.vseg(c, py, row, b.style)
-      cv.hseg(row, c, lane, b.style)
+      cv.hseg(py, edge, c, b.style, b.color)
+      cv.vseg(c, py, row, b.style, b.color)
+      cv.hseg(row, c, lane, b.style, b.color)
       return row
     }
     const ys = port(b.from)
     const ye = port(b.to)
-    cv.vseg(lane, ys, ye, b.style)
+    cv.vseg(lane, ys, ye, b.style, b.color)
     const sy = b.from.y + Math.floor(b.from.h / 2)
     const ty = b.to.y + Math.floor(b.to.h / 2)
     if (!b.tail) marks.push([b.from.x + b.from.w - 1, sy, 'exitR'])
-    else marks.push([b.from.x + b.from.w, sy, '◄', ARROW_COLOR])
-    if (b.head) marks.push([b.to.x + b.to.w, ty, '◄', ARROW_COLOR])
+    else marks.push([b.from.x + b.from.w, sy, '◄', b.color ?? ARROW_COLOR])
+    if (b.head) marks.push([b.to.x + b.to.w, ty, '◄', b.color ?? ARROW_COLOR])
     if (b.label) marks.push([lane + 2, Math.floor((ys + ye) / 2), b.label, LABEL_COLOR])
     laneX += 2 + (b.label ? strWidth(b.label) + 2 : 0)
   }
@@ -1245,9 +1310,9 @@ function renderLR(g: Graph, maxLabel: number): Art {
 
   const cv = new Canvas()
   const marks: [number, number, string, string?][] = []
-  for (const f of fs) drawFrame(cv, leftOf(f), f.lo, rightOf(f), f.hi, f.c.title, marks)
+  for (const f of fs) drawFrame(cv, leftOf(f), f.lo, rightOf(f), f.hi, f.c, marks)
   for (const ly of layers)
-    for (const n of ly) if (!n.real) cv.hseg(n.y, n.x - 1, n.x + colW[n.layer], 'solid')
+    for (const n of ly) if (!n.real) cv.hseg(n.y, n.x - 1, n.x + colW[n.layer], 'solid', n.color)
 
   for (const l of links) {
     const L = l.u.layer
@@ -1258,12 +1323,12 @@ function renderLR(g: Graph, maxLabel: number): Art {
     const ty = entryRow(l)
     const sx = l.u.real ? l.u.x + l.u.w : gLeft - 1
     const st = l.style
-    cv.hseg(sy, sx, gMid, st)
-    cv.vseg(gMid, sy, ty, st)
-    cv.hseg(ty, gMid, l.v.real ? arrowCol : arrowCol + 1, st)
+    cv.hseg(sy, sx, gMid, st, l.color)
+    cv.vseg(gMid, sy, ty, st, l.color)
+    cv.hseg(ty, gMid, l.v.real ? arrowCol : arrowCol + 1, st, l.color)
     if (l.u.real && !l.arrowU) marks.push([l.u.x + l.u.w - 1, sy, 'exitR'])
-    if (l.arrowV) marks.push([arrowCol, ty, '►', ARROW_COLOR])
-    if (l.arrowU) marks.push([sx, sy, '◄', ARROW_COLOR])
+    if (l.arrowV) marks.push([arrowCol, ty, '►', l.color ?? ARROW_COLOR])
+    if (l.arrowU) marks.push([sx, sy, '◄', l.color ?? ARROW_COLOR])
     if (l.label) {
       const lw = strWidth(l.label)
       const span = arrowCol - fr.starts(L + 1) - gMid - 1
@@ -1280,25 +1345,25 @@ function renderLR(g: Graph, maxLabel: number): Art {
       const px = n.x + Math.floor(n.w / 2)
       const edge = n.y + n.h - 1
       if (!boxBelow(n)) {
-        cv.vseg(px, edge, laneY, b.style)
+        cv.vseg(px, edge, laneY, b.style, b.color)
         return px
       }
       // a box underneath: run along the free row below this box to the column gap, then down
       const c = colX[n.layer] + colW[n.layer] + 1
       const row = n.y + n.h
-      cv.vseg(px, edge, row, b.style)
-      cv.hseg(row, px, c, b.style)
-      cv.vseg(c, row, laneY, b.style)
+      cv.vseg(px, edge, row, b.style, b.color)
+      cv.hseg(row, px, c, b.style, b.color)
+      cv.vseg(c, row, laneY, b.style, b.color)
       return c
     }
     const xs = port(b.from)
     const xe = port(b.to)
-    cv.hseg(laneY, xs, xe, b.style)
+    cv.hseg(laneY, xs, xe, b.style, b.color)
     const sx = b.from.x + Math.floor(b.from.w / 2)
     const tx = b.to.x + Math.floor(b.to.w / 2)
     if (!b.tail) marks.push([sx, b.from.y + b.from.h - 1, 'exitB'])
-    else marks.push([sx, b.from.y + b.from.h, '▲', ARROW_COLOR])
-    if (b.head) marks.push([tx, b.to.y + b.to.h, '▲', ARROW_COLOR])
+    else marks.push([sx, b.from.y + b.from.h, '▲', b.color ?? ARROW_COLOR])
+    if (b.head) marks.push([tx, b.to.y + b.to.h, '▲', b.color ?? ARROW_COLOR])
     if (b.label) {
       const lw = strWidth(b.label)
       const [a, z] = xs < xe ? [xs, xe] : [xe, xs]

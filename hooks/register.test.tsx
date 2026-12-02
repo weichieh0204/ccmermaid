@@ -280,3 +280,59 @@ test('flowchart TD: lines of different kinds into one box enter at their own col
   const arrows = rows.find(r => r.includes('Kafka')) ? rows[rows.findIndex(r => r.includes('Kafka')) - 2] : ''
   expect(arrows.split('▼').length - 1).toBe(3)
 })
+
+/** The color of the first piece of art that holds this text. */
+const colorOf = (src: string, text: string) =>
+  renderMermaid(src, 120)!
+    .lines.flat()
+    .find(s => s.text.includes(text))?.color
+
+test('user colors: flowchart classDef, class, :::, style and linkStyle win over the rotating palette', () => {
+  const src = [
+    'flowchart LR',
+    '  a[cpuA] --> b[npuB]:::npu --> c[cpuC]',
+    '  c --> d[npuD]',
+    '  classDef cpu fill:#ff0000,stroke:#333',
+    '  classDef npu fill:#0000ff',
+    '  class a,c cpu',
+    '  class d npu',
+    '  style e fill:#00ff00',
+    '  e[gpuE] --> a',
+  ].join('\n')
+  expect(colorOf(src, 'cpuA')).toBe('#ff0000')
+  expect(colorOf(src, 'cpuC')).toBe('#ff0000')
+  expect(colorOf(src, 'npuB')).toBe('#0000ff')
+  expect(colorOf(src, 'npuD')).toBe('#0000ff')
+  expect(colorOf(src, 'gpuE')).toBe('#00ff00')
+  // a gray fill gives way to a stroke with a hue, short hex is widened
+  expect(colorOf('flowchart LR\n  a[x] --> b\n  style a fill:#fff,stroke:#f0a', 'x')).toBe('#ff00aa')
+  // linkStyle colors the line, a subgraph style colors its frame title
+  const ls = 'flowchart LR\n  subgraph s [Engines]\n    a --> b\n  end\n  linkStyle 0 stroke:#ff8800\n  style s stroke:#00ffff'
+  expect(renderMermaid(ls, 120)!.lines.flat().some(s => s.color === '#ff8800' && s.text.includes('►'))).toBe(true)
+  expect(colorOf(ls, 'Engines')).toBe('#00ffff')
+})
+
+test('user colors: stateDiagram classDef, class and :::', () => {
+  const src = 'stateDiagram-v2\n  [*] --> Idle:::cold\n  Idle --> Run\n  classDef cold fill:#00aaff\n  classDef hot fill:#ff4400\n  class Run hot'
+  expect(colorOf(src, 'Idle')).toBe('#00aaff')
+  expect(colorOf(src, 'Run')).toBe('#ff4400')
+})
+
+test('user colors: sequence box colors its participants, rect colors its block', () => {
+  const src = 'sequenceDiagram\n  box rgb(255, 0, 0) CPU\n    participant A\n  end\n  box Aqua NPU\n    participant B\n  end\n  rect rgb(0, 255, 0)\n    A ->> B: go\n  end'
+  expect(colorOf(src, '│ A │')).toBe('#ff0000')
+  expect(colorOf(src, '│ B │')).toBe('#00ffff')
+  expect(colorOf(src, 'rect')).toBe('#00ff00')
+})
+
+test('user colors: themeVariables for pie, gitGraph, timeline, mindmap and gantt', () => {
+  const init = (v: string) => `%%{init: {'themeVariables': {${v}}}}%%\n`
+  expect(colorOf(init("'pie2': '#123456'") + 'pie\n  "a" : 1\n  "b" : 2', '■ ')).not.toBe('#123456')
+  const pie = renderMermaid(init("'pie2': '#123456'") + 'pie\n  "a" : 1\n  "b" : 2')!.lines
+  expect(pie.find(l => l.some(s => s.text.includes('b')))?.[0].color).toBe('#123456')
+  expect(colorOf(init("'git1': '#abcdef'") + 'gitGraph\n  commit\n  branch dev\n  commit id: "x1"', 'dev')).toBe('#abcdef')
+  expect(colorOf(init("'cScale0': '#aa0000'") + 'timeline\n  section S\n    2024 : e', '2024')).toBe('#aa0000')
+  expect(colorOf(init("'cScale1': '#00aa00'") + 'mindmap\n  root\n    kid', 'kid')).toBe('#00aa00')
+  const fm = "---\nconfig:\n  themeVariables:\n    taskBkgColor: '#0a0b0c'\n---\n"
+  expect(colorOf(fm + 'gantt\n  dateFormat YYYY-MM-DD\n  section S\n  t1 :2024-01-01, 2d', '█')).toBe('#0a0b0c')
+})

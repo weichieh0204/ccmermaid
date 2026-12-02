@@ -1,7 +1,7 @@
 // Mermaid timeline -> periods with their events. Pure functions, no I/O.
 
 import type { Art, Seg } from '../common'
-import { PALETTE, DIM, LINE, TITLE, srcLines, clean, toArt } from '../common'
+import { PALETTE, DIM, LINE, TITLE, srcLines, clean, themeVars, toArt } from '../common'
 
 export function renderTimeline(src: string): Art | null {
   const lines = srcLines(src).slice(1)
@@ -24,6 +24,7 @@ export function renderTimeline(src: string): Art | null {
     }
   }
   if (!periods.length) return null
+  const tv = themeVars(src)
   const out: Seg[][] = []
   if (title) out.push([{ text: title, color: TITLE }])
   let lastSection = ''
@@ -34,7 +35,9 @@ export function renderTimeline(src: string): Art | null {
       si++
       out.push([{ text: `┈┈ ${p.section} ┈┈`, color: DIM }])
     }
-    const c = PALETTE[(si >= 0 ? si : i) % PALETTE.length]
+    const k = si >= 0 ? si : i
+    // themeVariables cScale0..cScale11 color the sections in order, as in mermaid
+    const c = tv.get(`cScale${k % 12}`) ?? PALETTE[k % PALETTE.length]
     const last = i === periods.length - 1
     out.push([{ text: '◆ ', color: c }, { text: p.name, color: c }])
     p.events.forEach(ev => out.push([{ text: last ? '  ' : '│ ', color: LINE }, { text: '  • ' + ev }]))

@@ -1,7 +1,7 @@
 // Mermaid gantt -> colored text bars. Pure functions, no I/O.
 
 import type { Art, Seg } from '../common'
-import { PALETTE, DIM, TITLE, strWidth, srcLines, clean, pad, cut, toArt } from '../common'
+import { PALETTE, DIM, TITLE, strWidth, srcLines, clean, pad, cut, themeVars, toArt } from '../common'
 
 const UNIT: Record<string, number> = { ms: 1, s: 1e3, m: 6e4, h: 36e5, d: 864e5, w: 6048e5, M: 2592e6, y: 31536e6 }
 
@@ -107,6 +107,8 @@ export function renderGantt(src: string, maxWidth: number): Art | null {
     return iso.slice(0, 10)
   }
 
+  // themeVariables for task bars, as in mermaid: crit, done, active, then every other task
+  const tv = themeVars(src)
   const out: Seg[][] = []
   if (title) out.push([{ text: title, color: TITLE }])
   let lastSection: string | null = null
@@ -117,7 +119,14 @@ export function renderGantt(src: string, maxWidth: number): Art | null {
       if (!sections.includes(t.section)) sections.push(t.section)
       if (t.section) out.push([{ text: cut(t.section, labelW), color: PALETTE[sections.indexOf(t.section) % PALETTE.length] }])
     }
-    const c = t.tags.has('crit') ? '#f38ba8' : t.tags.has('done') ? DIM : PALETTE[sections.indexOf(t.section) % PALETTE.length]
+    const plain = tv.get('taskBkgColor') ?? PALETTE[sections.indexOf(t.section) % PALETTE.length]
+    const c = t.tags.has('crit')
+      ? (tv.get('critBkgColor') ?? '#f38ba8')
+      : t.tags.has('done')
+        ? (tv.get('doneTaskBkgColor') ?? DIM)
+        : t.tags.has('active')
+          ? (tv.get('activeTaskBkgColor') ?? plain)
+          : plain
     const a = col(t.start)
     const b = Math.max(a + 1, col(t.end))
     const bar = t.tags.has('milestone') ? '◆' : (t.tags.has('active') ? '▓' : '█').repeat(b - a)
